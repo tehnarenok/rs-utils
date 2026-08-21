@@ -96,6 +96,7 @@ pub struct FieldsNames {
 /// Metadata includes formatter-generated fields such as the target, source
 /// location, and thread information will not be included. It does not include fields
 /// explicitly recorded by the application on the event itself.
+#[derive(PartialEq)]
 pub enum RustMetadata {
     /// Do not include Rust- or tracing-specific metadata.
     None,
@@ -287,15 +288,24 @@ where
 
         root.append(&mut self.extra_fields.clone());
 
-        root.insert(
-            self.field_names.timestamp.into(),
-            Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)),
-        );
+        let mut custom_fields = Map::new();
 
-        root.insert(
-            self.field_names.level.into(),
-            Value::String(metadata.level().to_string()),
-        );
+        event.record(&mut json_visitor::JsonVisitor::new(&mut custom_fields));
+
+        if self.field_names.message != "message"
+            && let Some(message) = custom_fields.remove("message")
+        {
+            custom_fields.insert(self.field_names.message.into(), message);
+        }
+
+        match self.rest_fields {
+            RestFields::Root => {
+                root.append(&mut custom_fields);
+            }
+            RestFields::Nested(field_name) => {
+                root.insert(field_name.into(), custom_fields.into());
+            }
+        }
 
         let spans: Vec<Map<String, Value>> = ctx
             .event_scope()
@@ -318,41 +328,36 @@ where
             }
         }
 
-        let mut custom_fields = Map::new();
-
-        event.record(&mut json_visitor::JsonVisitor::new(&mut custom_fields));
-
-        if self.field_names.message != "message"
-            && let Some(message) = custom_fields.remove("message")
-        {
-            custom_fields.insert(self.field_names.message.into(), message);
-        }
-
-        match self.rest_fields {
-            RestFields::Root => {
-                root.append(&mut custom_fields);
-            }
-            RestFields::Nested(field_name) => {
-                root.insert(field_name.into(), custom_fields.into());
-            }
-        }
-
-        rs_fields.insert(
-            self.field_names.target.into(),
-            Value::String(metadata.target().to_owned()),
-        );
-
-        if let Some(filename) = metadata.file() {
+        if self.rust_metadata != RustMetadata::None {
             rs_fields.insert(
-                self.field_names.filename.into(),
-                Value::String(filename.to_owned()),
+                self.field_names.target.into(),
+                Value::String(metadata.target().to_owned()),
             );
-        }
 
-        if let Some(line) = metadata.line() {
+            if let Some(filename) = metadata.file() {
+                rs_fields.insert(
+                    self.field_names.filename.into(),
+                    Value::String(filename.to_owned()),
+                );
+            }
+
+            if let Some(line) = metadata.line() {
+                rs_fields.insert(
+                    self.field_names.line_number.into(),
+                    Value::Number(Number::from(line)),
+                );
+            }
+
+            let thread = std::thread::current();
+
             rs_fields.insert(
-                self.field_names.line_number.into(),
-                Value::Number(Number::from(line)),
+                self.field_names.thread_name.into(),
+                Value::String(thread.name().unwrap_or("unnamed").to_owned()),
+            );
+
+            rs_fields.insert(
+                self.field_names.thread_id.into(),
+                Value::String(format!("{:?}", thread.id())),
             );
         }
 
@@ -368,18 +373,6 @@ where
                 Value::Array(spans.into_iter().map(Value::Object).collect()),
             );
         }
-
-        let thread = std::thread::current();
-
-        rs_fields.insert(
-            self.field_names.thread_name.into(),
-            Value::String(thread.name().unwrap_or("unnamed").to_owned()),
-        );
-
-        rs_fields.insert(
-            self.field_names.thread_id.into(),
-            Value::String(format!("{:?}", thread.id())),
-        );
 
         match self.rust_metadata {
             RustMetadata::None => {}
@@ -407,6 +400,16 @@ where
                 }
             }
         }
+
+        root.insert(
+            self.field_names.timestamp.into(),
+            Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)),
+        );
+
+        root.insert(
+            self.field_names.level.into(),
+            Value::String(metadata.level().to_string()),
+        );
 
         let json = if self.pretty {
             serde_json::to_string_pretty(&root).map_err(|_| fmt::Error)?
