@@ -1,0 +1,27 @@
+name: Backend checks
+
+on: 
+  pull_request:
+    paths: 
+      - 'crates/**'
+      - 'Cargo.topl'
+      - 'Cargo.lock'
+  push:
+    branches:
+      - 'master'
+
+jobs:
+  clippy_check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Run Clippy
+        run: |
+          cargo clippy --all-targets --all-features
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Run tests
+        run: |
+          cargo test
