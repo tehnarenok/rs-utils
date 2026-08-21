@@ -14,6 +14,11 @@ use tracing_subscriber::{
     registry::LookupSpan,
 };
 
+#[cfg(feature = "otel")]
+use opentelemetry::trace::TraceContextExt;
+#[cfg(feature = "otel")]
+use tracing_opentelemetry::OpenTelemetrySpanExt;
+
 mod builder;
 mod json_visitor;
 mod presets;
@@ -81,6 +86,9 @@ pub struct FieldsNames {
 
     /// Name of the event message field.
     pub(crate) message: &'static str,
+
+    pub(crate) trace_id: &'static str,
+    pub(crate) span_id: &'static str,
 }
 
 /// Controls how Rust- and tracing-specific event metadata is written to the
@@ -196,6 +204,15 @@ pub enum Tracing {
     },
 }
 
+#[derive(PartialEq, Eq)]
+pub enum Otel {
+    None,
+
+    Root,
+
+    Nested(&'static str),
+}
+
 impl Tracing {
     /// Returns whether the currently active span should be included in the
     /// formatted event.
@@ -269,6 +286,9 @@ pub struct JsonFormatter {
     /// and may produce multi-line entries, which can be inconvenient for log
     /// collectors expecting one JSON object per line.
     pub(crate) pretty: bool,
+
+    #[cfg(feature = "otel")]
+    pub(crate) otel: Otel,
 }
 
 impl<S> FormatEvent<S, JsonFields> for JsonFormatter
@@ -359,6 +379,37 @@ where
                 self.field_names.thread_id.into(),
                 Value::String(format!("{:?}", thread.id())),
             );
+        }
+
+        #[cfg(feature = "otel")]
+        if self.otel != Otel::None {
+            let context = tracing::Span::current().context();
+            let otel_span = context.span();
+            let span_context = otel_span.span_context();
+
+            let mut otel_fields = Map::new();
+
+            if span_context.is_valid() {
+                otel_fields.insert(
+                    self.field_names.trace_id.into(),
+                    span_context.trace_id().to_string().into(),
+                );
+
+                otel_fields.insert(
+                    self.field_names.span_id.into(),
+                    span_context.span_id().to_string().into(),
+                );
+            }
+
+            match self.otel {
+                Otel::None => {}
+                Otel::Root => {
+                    root.append(&mut otel_fields);
+                }
+                Otel::Nested(field_name) => {
+                    root.insert(field_name.into(), otel_fields.into());
+                }
+            }
         }
 
         if self.tracing.show_current_span()

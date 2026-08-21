@@ -46,6 +46,8 @@ impl JsonFormatterPreset {
                 },
                 rest_fields: super::RestFields::Root,
                 pretty: false,
+                #[cfg(feature = "otel")]
+                otel: super::Otel::Root,
             },
         }
     }

@@ -19,6 +19,8 @@ impl Default for super::FieldsNames {
             thread_id: "thread_id",
             thread_name: "thread_name",
             message: "message",
+            span_id: "span_id",
+            trace_id: "trace_id",
         }
     }
 }
@@ -75,6 +77,8 @@ impl super::FieldsNames {
         thread_id,
         thread_name,
         message,
+        span_id,
+        trace_id
     );
 }
 
@@ -274,6 +278,27 @@ impl super::JsonFormatter {
     /// another automated log-processing system.
     pub fn with_pretty(mut self, pretty: bool) -> Self {
         self.pretty = pretty;
+
+        self
+    }
+
+    #[cfg(feature = "otel")]
+    pub fn with_none_otel(mut self) -> Self {
+        self.otel = super::Otel::None;
+
+        self
+    }
+
+    #[cfg(feature = "otel")]
+    pub fn with_root_otel(mut self) -> Self {
+        self.otel = super::Otel::Root;
+
+        self
+    }
+
+    #[cfg(feature = "otel")]
+    pub fn with_nested_otel(mut self, field_name: &'static str) -> Self {
+        self.otel = super::Otel::Nested(field_name);
 
         self
     }

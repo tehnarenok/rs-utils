@@ -11,3 +11,9 @@ tracing-subscriber = { version = "0.3", features = [
 	"json",
 ] }
 tracing = { version = "0.1", features = ["attributes"] }
+opentelemetry = { version = "0.32", optional = true }
+tracing-opentelemetry = { version = "0.33", optional = true }
+
+[features]
+default = []
+otel = ["dep:opentelemetry", "dep:tracing-opentelemetry"]
