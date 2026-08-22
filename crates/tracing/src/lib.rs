@@ -295,6 +295,8 @@
 //! entries. Compact JSON is generally recommended in production because most
 //! log collectors expect one complete JSON object per line.
 
+mod init;
 mod json_formatter;
 
+pub use init::{InitBuilder, InitBuilderPresets};
 pub use json_formatter::{FieldsNames, JsonFormatter, JsonFormatterPreset};

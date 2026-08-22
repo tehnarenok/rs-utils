@@ -204,6 +204,7 @@ pub enum Tracing {
     },
 }
 
+#[cfg(feature = "otel")]
 #[derive(PartialEq, Eq)]
 pub enum Otel {
     None,

@@ -1,0 +1,28 @@
+[package]
+name = "tracing-utils"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = [
+	"env-filter",
+	"json",
+] }
+tracing = { version = "0.1", features = ["attributes"] }
+opentelemetry = { version = "0.32", optional = true }
+tracing-opentelemetry = { version = "0.33", optional = true }
+opentelemetry_sdk = { version = "0.32", features = ["trace"], optional = true }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = ["trace", "grpc-tonic", "tls-ring", "tls-roots"], optional = true}
+tonic = { version = "0.14", features = ["tls-ring", "tls-native-roots"], optional = true }
+
+[features]
+default = ["otel"]
+otel = [
+	"dep:opentelemetry",
+	"dep:tracing-opentelemetry",
+	"dep:opentelemetry_sdk",
+	"dep:opentelemetry-otlp",
+	"dep:tonic"
+]
