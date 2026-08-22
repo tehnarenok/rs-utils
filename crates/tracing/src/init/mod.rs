@@ -127,6 +127,10 @@ impl InitBuilder {
         Self::default()
     }
 
+    pub fn preset(preset: InitBuilderPresets) -> Self {
+        preset.get()
+    }
+
     pub fn with_json_logs_formater(mut self, json_logs_formater: JsonFormatter) -> Self {
         self.json_logs_formater = json_logs_formater;
 
