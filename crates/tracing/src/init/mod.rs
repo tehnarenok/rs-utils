@@ -44,11 +44,20 @@ impl InitBuilder {
             opentelemetry_sdk::propagation::TraceContextPropagator::new(),
         );
 
+        let endpoint = std::env::var("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+            .or_else(|_| std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT"))?;
+
         let exporter = opentelemetry_otlp::SpanExporter::builder()
             .with_tonic()
-            .with_protocol(opentelemetry_otlp::Protocol::Grpc)
-            .with_tls_config(tonic::transport::ClientTlsConfig::new().with_enabled_roots())
-            .build()?;
+            .with_protocol(opentelemetry_otlp::Protocol::Grpc);
+
+        let exporter = if endpoint.starts_with("https://") {
+            exporter.with_tls_config(tonic::transport::ClientTlsConfig::new().with_enabled_roots())
+        } else {
+            exporter
+        };
+
+        let exporter = exporter.build()?;
 
         let service_name = match service_name {
             Some(service_name) => service_name,
