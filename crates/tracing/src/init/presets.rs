@@ -29,7 +29,6 @@ const STDOUT_DEFAULTS: &str = "\
 ";
 
 impl InitBuilderPresets {
-    #[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
     fn env_or(var: &str, fallback: &str, defaults: &str) -> EnvFilter {
         let user = std::env::var(var)
             .ok()
@@ -63,7 +62,7 @@ impl InitBuilderPresets {
                 json_logs_formater: crate::JsonFormatter::preset(
                     crate::JsonFormatterPreset::Default,
                 ),
-                logs_env_filter: Self::env_or("OTEL_LOGS_FILTER", "RUST_LOG", STDOUT_DEFAULTS),
+                logs_env_filter: Self::env_or("STDOUT_LOGS_FILTER", "RUST_LOG", STDOUT_DEFAULTS),
             },
         }
     }
