@@ -18,6 +18,16 @@ const DEFAULT_TRACES_DIRECTIVES: &str = "\
     tower=off\
 ";
 
+#[cfg(not(feature = "otel_logs"))]
+const STDOUT_DEFAULTS: &str = "\
+    info,\
+";
+
+#[cfg(feature = "otel_logs")]
+const STDOUT_DEFAULTS: &str = "\
+    error,\
+";
+
 impl InitBuilderPresets {
     #[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
     fn env_or(var: &str, fallback: &str, defaults: &str) -> EnvFilter {
@@ -39,10 +49,10 @@ impl InitBuilderPresets {
                 #[cfg(feature = "otel")]
                 otel_attributes: std::collections::HashMap::new(),
                 #[cfg(feature = "otel_logs")]
-                otel_logs_env_filter: Self::env_or("RUST_LOG", "RUST_LOG", "info"),
+                otel_logs_env_filter: Self::env_or("OTEL_LOGS_FILTER", "RUST_LOG", "info"),
                 #[cfg(feature = "otel_traces")]
                 otel_traces_env_filter: Self::env_or(
-                    "TRACES_FILTER",
+                    "OTEL_TRACES_FILTER",
                     "RUST_LOG",
                     DEFAULT_TRACES_DIRECTIVES,
                 ),
@@ -53,10 +63,7 @@ impl InitBuilderPresets {
                 json_logs_formater: crate::JsonFormatter::preset(
                     crate::JsonFormatterPreset::Default,
                 ),
-                #[cfg(feature = "otel_logs")]
-                logs_env_filter: EnvFilter::new("error"),
-                #[cfg(not(feature = "otel_logs"))]
-                logs_env_filter: EnvFilter::new("info"),
+                logs_env_filter: Self::env_or("OTEL_LOGS_FILTER", "RUST_LOG", STDOUT_DEFAULTS),
             },
         }
     }
