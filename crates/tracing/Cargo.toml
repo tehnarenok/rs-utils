@@ -14,15 +14,29 @@ tracing = { version = "0.1", features = ["attributes"] }
 opentelemetry = { version = "0.32", optional = true }
 tracing-opentelemetry = { version = "0.33", optional = true }
 opentelemetry_sdk = { version = "0.32", features = ["trace"], optional = true }
-opentelemetry-otlp = { version = "0.32", default-features = false, features = ["trace", "grpc-tonic", "tls-ring", "tls-roots"], optional = true}
+opentelemetry-otlp = { version = "0.32", default-features = false, features = ["grpc-tonic", "tls-ring", "tls-roots"], optional = true}
+opentelemetry-appender-tracing = { version = "0.32", optional = true }
 tonic = { version = "0.14", features = ["tls-ring", "tls-native-roots"], optional = true }
 
 [features]
-default = ["otel"]
+default = ["otel_full"]
 otel = [
 	"dep:opentelemetry",
 	"dep:tracing-opentelemetry",
 	"dep:opentelemetry_sdk",
 	"dep:opentelemetry-otlp",
 	"dep:tonic"
+]
+otel_traces = [
+	"otel",
+	"opentelemetry-otlp/trace"
+]
+otel_logs = [
+	"otel",
+	"opentelemetry-otlp/logs",
+	"dep:opentelemetry-appender-tracing"
+]
+otel_full = [
+	"otel_traces",
+	"otel_logs"
 ]

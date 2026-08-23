@@ -151,6 +151,12 @@ impl super::JsonFormatter {
         self
     }
 
+    pub fn with_extra_fields(mut self, mut extra_fields: Map<String, Value>) -> Self {
+        self.extra_fields.append(&mut extra_fields);
+
+        self
+    }
+
     /// Adds or replaces one constant field included in every formatted event.
     ///
     /// Extra fields are useful for application-wide metadata such as the

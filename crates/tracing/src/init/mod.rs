@@ -1,4 +1,4 @@
-#[cfg(feature = "otel")]
+#[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
 use opentelemetry::{global, trace::TracerProvider as _};
 use tracing_subscriber::{
     EnvFilter, Layer, fmt::format::JsonFields, layer::SubscriberExt, util::SubscriberInitExt,
@@ -13,8 +13,10 @@ pub use presets::InitBuilderPresets;
 pub struct InitBuilder {
     pub(crate) json_logs_formater: JsonFormatter,
     pub(crate) logs_env_filter: EnvFilter,
-    #[cfg(feature = "otel")]
-    pub(crate) otel_env_filter: EnvFilter,
+    #[cfg(feature = "otel_logs")]
+    pub(crate) otel_logs_env_filter: EnvFilter,
+    #[cfg(feature = "otel_traces")]
+    pub(crate) otel_traces_env_filter: EnvFilter,
     #[cfg(feature = "otel")]
     pub(crate) otel_service_name: Option<String>,
     #[cfg(feature = "otel")]
@@ -26,24 +28,65 @@ pub struct InitBuilder {
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 impl InitBuilder {
-    #[cfg(feature = "otel")]
-    fn otel_layer<S>(
-        service_name: Option<String>,
-        tracer_name: String,
+    #[cfg(feature = "otel_logs")]
+    fn otel_logs_layer<S>(
+        resource: opentelemetry_sdk::Resource,
         env_filter: EnvFilter,
-        attributes: std::collections::HashMap<String, opentelemetry::Value>,
-    ) -> Result<Option<(opentelemetry_sdk::trace::SdkTracerProvider, impl Layer<S>)>, BoxError>
+    ) -> Result<Option<(opentelemetry_sdk::logs::SdkLoggerProvider, impl Layer<S>)>, BoxError>
     where
         S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>,
     {
-        let endpoint = match std::env::var("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+        use opentelemetry_otlp::{WithExportConfig, WithTonicConfig};
+
+        let logs_endpoint = match std::env::var("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
             .or_else(|_| std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT"))
         {
             Ok(val) => val,
             Err(_) => return Ok(None),
         };
 
-        use opentelemetry::{Key, KeyValue};
+        let logs_exporter = opentelemetry_otlp::LogExporter::builder()
+            .with_tonic()
+            .with_protocol(opentelemetry_otlp::Protocol::Grpc)
+            .with_endpoint(&logs_endpoint);
+
+        let logs_exporter = if logs_endpoint.starts_with("https://") {
+            logs_exporter
+                .with_tls_config(tonic::transport::ClientTlsConfig::new().with_enabled_roots())
+        } else {
+            logs_exporter
+        };
+
+        let logs_exporter = logs_exporter.build()?;
+
+        let logs_provider = opentelemetry_sdk::logs::SdkLoggerProvider::builder()
+            .with_resource(resource)
+            .with_batch_exporter(logs_exporter)
+            .build();
+
+        let layer =
+            opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(&logs_provider)
+                .with_filter(env_filter);
+
+        Ok(Some((logs_provider, layer)))
+    }
+
+    #[cfg(feature = "otel_traces")]
+    fn otel_traces_layer<S>(
+        resource: opentelemetry_sdk::Resource,
+        tracer_name: String,
+        env_filter: EnvFilter,
+    ) -> Result<Option<(opentelemetry_sdk::trace::SdkTracerProvider, impl Layer<S>)>, BoxError>
+    where
+        S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>,
+    {
+        let traces_endpoint = match std::env::var("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+            .or_else(|_| std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT"))
+        {
+            Ok(val) => val,
+            Err(_) => return Ok(None),
+        };
+
         use opentelemetry_otlp::{WithExportConfig, WithTonicConfig};
         use tracing_subscriber::Layer;
 
@@ -51,47 +94,34 @@ impl InitBuilder {
             opentelemetry_sdk::propagation::TraceContextPropagator::new(),
         );
 
-        let exporter = opentelemetry_otlp::SpanExporter::builder()
+        let traces_exporter = opentelemetry_otlp::SpanExporter::builder()
             .with_tonic()
             .with_protocol(opentelemetry_otlp::Protocol::Grpc)
-            .with_endpoint(&endpoint);
+            .with_endpoint(&traces_endpoint);
 
-        let exporter = if endpoint.starts_with("https://") {
-            exporter.with_tls_config(tonic::transport::ClientTlsConfig::new().with_enabled_roots())
+        let traces_exporter = if traces_endpoint.starts_with("https://") {
+            traces_exporter
+                .with_tls_config(tonic::transport::ClientTlsConfig::new().with_enabled_roots())
         } else {
-            exporter
+            traces_exporter
         };
 
-        let exporter = exporter.build()?;
+        let traces_exporter = traces_exporter.build()?;
 
-        let service_name = match service_name {
-            Some(service_name) => service_name,
-            None => return Err("Service name for otel must be provided".into()),
-        };
-
-        let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
-            .with_resource(
-                opentelemetry_sdk::Resource::builder()
-                    .with_service_name(service_name)
-                    .with_attributes(
-                        attributes
-                            .into_iter()
-                            .map(|(key, value)| KeyValue::new(Key::from(key), value)),
-                    )
-                    .build(),
-            )
-            .with_batch_exporter(exporter)
+        let traces_provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+            .with_resource(resource)
+            .with_batch_exporter(traces_exporter)
             .build();
 
-        global::set_tracer_provider(provider.clone());
+        global::set_tracer_provider(traces_provider.clone());
 
-        let tracer = provider.tracer(tracer_name);
+        let tracer = traces_provider.tracer(tracer_name);
 
         let otel_layer = tracing_opentelemetry::layer()
             .with_tracer(tracer)
             .with_filter(env_filter);
 
-        Ok(Some((provider, otel_layer)))
+        Ok(Some((traces_provider, otel_layer)))
     }
 
     fn logging_layer<S>(json_logs_formater: JsonFormatter, env_filter: EnvFilter) -> impl Layer<S>
@@ -106,25 +136,65 @@ impl InitBuilder {
     }
 
     #[cfg(feature = "otel")]
-    pub fn init(self) -> Result<Option<opentelemetry_sdk::trace::SdkTracerProvider>, BoxError> {
-        let otel_layer_info = Self::otel_layer(
-            self.otel_service_name,
-            self.otel_tracer_name,
-            self.otel_env_filter,
-            self.otel_attributes,
-        )?;
+    pub fn init(self) -> Result<impl FnOnce(), BoxError> {
+        #[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
+        use opentelemetry::{Key, KeyValue};
 
-        let (tracer_provider, otel_layer) = otel_layer_info.unzip();
+        #[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
+        let service_name = match self
+            .otel_service_name
+            .or(std::env::var("OTEL_SERVICE_NAME").ok())
+        {
+            Some(service_name) => service_name,
+            None => return Err("Service name for otel must be provided".into()),
+        };
+
+        #[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
+        let otel_resource = opentelemetry_sdk::Resource::builder()
+            .with_service_name(service_name)
+            .with_attributes(
+                self.otel_attributes
+                    .into_iter()
+                    .map(|(key, value)| KeyValue::new(Key::from(key), value)),
+            )
+            .build();
+
+        #[cfg(feature = "otel_traces")]
+        let (tracer_provider, otel_tracer_layer) = Self::otel_traces_layer(
+            otel_resource.clone(),
+            self.otel_tracer_name,
+            self.otel_traces_env_filter,
+        )?
+        .unzip();
+        #[cfg(not(feature = "otel_traces"))]
+        let otel_tracer_layer = tracing_subscriber::layer::Identity::new();
+
+        #[cfg(feature = "otel_logs")]
+        let (logs_provider, otel_logs_layer) =
+            Self::otel_logs_layer(otel_resource, self.otel_logs_env_filter)?.unzip();
+        #[cfg(not(feature = "otel_logs"))]
+        let otel_logs_layer = tracing_subscriber::layer::Identity::new();
 
         tracing_subscriber::registry()
             .with(Self::logging_layer(
                 self.json_logs_formater,
                 self.logs_env_filter,
             ))
-            .with(otel_layer)
+            .with(otel_tracer_layer)
+            .with(otel_logs_layer)
             .init();
 
-        Ok(tracer_provider)
+        Ok(|| {
+            #[cfg(feature = "otel_traces")]
+            if let Some(tracer_provider) = tracer_provider {
+                let _ = tracer_provider.shutdown();
+            }
+
+            #[cfg(feature = "otel_logs")]
+            if let Some(logs_provider) = logs_provider {
+                let _ = logs_provider.shutdown();
+            }
+        })
     }
 
     #[cfg(not(feature = "otel"))]
@@ -159,9 +229,16 @@ impl InitBuilder {
         self
     }
 
-    #[cfg(feature = "otel")]
-    pub fn with_otel_env_filter(mut self, env_filter: EnvFilter) -> Self {
-        self.otel_env_filter = env_filter;
+    #[cfg(feature = "otel_logs")]
+    pub fn with_otel_logs_env_filter(mut self, env_filter: EnvFilter) -> Self {
+        self.otel_logs_env_filter = env_filter;
+
+        self
+    }
+
+    #[cfg(feature = "otel_traces")]
+    pub fn with_otel_traces_env_filter(mut self, env_filter: EnvFilter) -> Self {
+        self.otel_traces_env_filter = env_filter;
 
         self
     }
@@ -181,11 +258,21 @@ impl InitBuilder {
     }
 
     #[cfg(feature = "otel")]
-    pub fn with_otel_attributes(
+    pub fn set_otel_attributes(
         mut self,
         attributes: std::collections::HashMap<String, opentelemetry::Value>,
     ) -> Self {
         self.otel_attributes = attributes;
+
+        self
+    }
+
+    #[cfg(feature = "otel")]
+    pub fn with_otel_attributes(
+        mut self,
+        attributes: std::collections::HashMap<String, opentelemetry::Value>,
+    ) -> Self {
+        self.otel_attributes.extend(attributes);
 
         self
     }

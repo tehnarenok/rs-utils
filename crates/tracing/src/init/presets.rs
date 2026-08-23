@@ -4,23 +4,33 @@ pub enum InitBuilderPresets {
     Default,
 }
 
+#[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
+const DEFAULT_TRACES_DIRECTIVES: &str = "\
+    info,\
+    backend=trace,\
+    tonic_tracing_opentelemetry=trace,\
+    tracing_opentelemetry_instrumentation_sdk=trace,\
+    otel::tracing=trace,\
+    sqlx_tracing=info,\
+    h2=off,\
+    hyper=off,\
+    hyper_util=off,\
+    tower=off\
+";
+
 impl InitBuilderPresets {
-    #[cfg(feature = "otel")]
-    fn get_otel_env_filter() -> EnvFilter {
-        EnvFilter::new(
-            "\
-            info,\
-            backend=trace,\
-            tonic_tracing_opentelemetry=trace,\
-            tracing_opentelemetry_instrumentation_sdk=trace,\
-            otel::tracing=trace,\
-            sqlx_tracing=info,\
-            h2=off,\
-            hyper=off,\
-            hyper_util=off,\
-            tower=off\
-            ",
-        )
+    #[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
+    fn env_or(var: &str, fallback: &str, defaults: &str) -> EnvFilter {
+        let user = std::env::var(var)
+            .ok()
+            .or_else(|| std::env::var(fallback).ok())
+            .unwrap_or_default();
+        let s = if user.is_empty() {
+            defaults.to_owned()
+        } else {
+            format!("{defaults},{user}")
+        };
+        EnvFilter::builder().parse_lossy(s)
     }
 
     pub(crate) fn get(self) -> super::InitBuilder {
@@ -28,8 +38,14 @@ impl InitBuilderPresets {
             Self::Default => super::InitBuilder {
                 #[cfg(feature = "otel")]
                 otel_attributes: std::collections::HashMap::new(),
-                #[cfg(feature = "otel")]
-                otel_env_filter: Self::get_otel_env_filter(),
+                #[cfg(feature = "otel_logs")]
+                otel_logs_env_filter: Self::env_or("RUST_LOG", "RUST_LOG", "info"),
+                #[cfg(feature = "otel_traces")]
+                otel_traces_env_filter: Self::env_or(
+                    "TRACES_FILTER",
+                    "RUST_LOG",
+                    DEFAULT_TRACES_DIRECTIVES,
+                ),
                 #[cfg(feature = "otel")]
                 otel_service_name: None,
                 #[cfg(feature = "otel")]
@@ -37,7 +53,10 @@ impl InitBuilderPresets {
                 json_logs_formater: crate::JsonFormatter::preset(
                     crate::JsonFormatterPreset::Default,
                 ),
-                logs_env_filter: EnvFilter::default(),
+                #[cfg(feature = "otel_logs")]
+                logs_env_filter: EnvFilter::new("error"),
+                #[cfg(not(feature = "otel_logs"))]
+                logs_env_filter: EnvFilter::new("info"),
             },
         }
     }
