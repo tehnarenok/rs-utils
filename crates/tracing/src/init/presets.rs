@@ -4,7 +4,7 @@ pub enum InitBuilderPresets {
     Default,
 }
 
-#[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
+#[cfg(feature = "otel_traces")]
 const DEFAULT_TRACES_DIRECTIVES: &str = "\
     info,\
     backend=trace,\
@@ -16,6 +16,18 @@ const DEFAULT_TRACES_DIRECTIVES: &str = "\
     hyper=off,\
     hyper_util=off,\
     tower=off\
+";
+
+#[cfg(feature = "otel_logs")]
+const DEFAULT_OTEL_LOGS_DIRECTIVES: &str = "\
+    info,\
+    opentelemetry=off,\
+    opentelemetry_sdk=off,\
+    opentelemetry_otlp=off,\
+    tonic=off,\
+    h2=off,\
+    hyper=off,\
+    reqwest=off\
 ";
 
 #[cfg(not(feature = "otel_logs"))]
@@ -48,7 +60,11 @@ impl InitBuilderPresets {
                 #[cfg(feature = "otel")]
                 otel_attributes: std::collections::HashMap::new(),
                 #[cfg(feature = "otel_logs")]
-                otel_logs_env_filter: Self::env_or("OTEL_LOGS_FILTER", "RUST_LOG", "info"),
+                otel_logs_env_filter: Self::env_or(
+                    "OTEL_LOGS_FILTER",
+                    "RUST_LOG",
+                    DEFAULT_OTEL_LOGS_DIRECTIVES,
+                ),
                 #[cfg(feature = "otel_traces")]
                 otel_traces_env_filter: Self::env_or(
                     "OTEL_TRACES_FILTER",
@@ -57,7 +73,7 @@ impl InitBuilderPresets {
                 ),
                 #[cfg(feature = "otel")]
                 otel_service_name: None,
-                #[cfg(feature = "otel")]
+                #[cfg(feature = "otel_traces")]
                 otel_tracer_name: "default".into(),
                 json_logs_formater: crate::JsonFormatter::preset(
                     crate::JsonFormatterPreset::Default,

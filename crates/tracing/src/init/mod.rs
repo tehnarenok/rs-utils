@@ -19,7 +19,7 @@ pub struct InitBuilder {
     pub(crate) otel_traces_env_filter: EnvFilter,
     #[cfg(feature = "otel")]
     pub(crate) otel_service_name: Option<String>,
-    #[cfg(feature = "otel")]
+    #[cfg(feature = "otel_traces")]
     pub(crate) otel_tracer_name: String,
     #[cfg(feature = "otel")]
     pub(crate) otel_attributes: std::collections::HashMap<String, opentelemetry::Value>,
@@ -176,12 +176,12 @@ impl InitBuilder {
         let otel_logs_layer = tracing_subscriber::layer::Identity::new();
 
         tracing_subscriber::registry()
+            .with(otel_logs_layer)
+            .with(otel_tracer_layer)
             .with(Self::logging_layer(
                 self.json_logs_formater,
                 self.logs_env_filter,
             ))
-            .with(otel_tracer_layer)
-            .with(otel_logs_layer)
             .init();
 
         Ok(|| {
@@ -250,7 +250,7 @@ impl InitBuilder {
         self
     }
 
-    #[cfg(feature = "otel")]
+    #[cfg(feature = "otel_traces")]
     pub fn with_otel_tracer_name(mut self, tracer_name: String) -> Self {
         self.otel_tracer_name = tracer_name;
 
