@@ -613,6 +613,8 @@ dependencies = [
  "portable-atomic",
  "rand",
  "thiserror",
+ "tokio",
+ "tokio-stream",
 ]
 
 [[package]]
@@ -1250,6 +1252,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "serde_json",
+ "tokio",
  "tonic",
  "tracing",
  "tracing-opentelemetry",

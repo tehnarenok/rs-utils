@@ -297,6 +297,7 @@
 
 mod init;
 mod json_formatter;
+mod tokio_log_processor;
 
 pub use init::{InitBuilder, InitBuilderPresets};
 pub use json_formatter::{FieldsNames, JsonFormatter, JsonFormatterPreset};

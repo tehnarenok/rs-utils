@@ -59,9 +59,15 @@ impl InitBuilder {
 
         let logs_exporter = logs_exporter.build()?;
 
+        let logs_processor = crate::tokio_log_processor::TokioBatchLogProcessor::new(
+            logs_exporter,
+            512,
+            std::time::Duration::from_millis(1_000),
+        );
+
         let logs_provider = opentelemetry_sdk::logs::SdkLoggerProvider::builder()
             .with_resource(resource)
-            .with_batch_exporter(logs_exporter)
+            .with_log_processor(logs_processor)
             .build();
 
         let layer =
