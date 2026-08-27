@@ -297,6 +297,7 @@
 
 mod init;
 mod json_formatter;
+#[cfg(feature = "otel_logs_custom_processor")]
 mod tokio_log_processor;
 
 pub use init::{InitBuilder, InitBuilderPresets};

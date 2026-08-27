@@ -26,7 +26,8 @@ otel = [
 	"dep:tracing-opentelemetry",
 	"dep:opentelemetry_sdk",
 	"dep:opentelemetry-otlp",
-	"dep:tonic"
+	"dep:tonic",
+	"dep:tokio"
 ]
 otel_traces = [
 	"otel",
@@ -35,8 +36,10 @@ otel_traces = [
 otel_logs = [
 	"otel",
 	"opentelemetry-otlp/logs",
-	"dep:opentelemetry-appender-tracing",
-	"dep:tokio"
+	"dep:opentelemetry-appender-tracing"
+]
+otel_logs_custom_processor = [
+	"otel_logs"
 ]
 otel_full = [
 	"otel_traces",

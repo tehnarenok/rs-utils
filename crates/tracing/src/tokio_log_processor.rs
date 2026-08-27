@@ -13,29 +13,22 @@
 /// - `force_flush` / `shutdown_with_timeout` use `block_in_place` + `Handle::block_on` so
 ///   they can be called from async code on a multi-thread runtime, or `blocking_recv` when
 ///   called from a non-tokio thread.
-#[cfg(feature = "otel_logs")]
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-#[cfg(feature = "otel_logs")]
 use std::time::Duration;
 
-#[cfg(feature = "otel_logs")]
 use opentelemetry::InstrumentationScope;
-#[cfg(feature = "otel_logs")]
 use opentelemetry_sdk::{
     Resource,
     error::{OTelSdkError, OTelSdkResult},
     logs::{LogBatch, LogExporter, LogProcessor, SdkLogRecord},
 };
-#[cfg(feature = "otel_logs")]
 use tokio::sync::{mpsc, oneshot};
 
-#[cfg(feature = "otel_logs")]
 type LogItem = Box<(SdkLogRecord, InstrumentationScope)>;
 
-#[cfg(feature = "otel_logs")]
 enum Cmd {
     ForceFlush(oneshot::Sender<OTelSdkResult>),
     Shutdown(oneshot::Sender<OTelSdkResult>),
@@ -43,21 +36,18 @@ enum Cmd {
 }
 
 /// Async batch log processor backed by a tokio task.
-#[cfg(feature = "otel_logs")]
 pub struct TokioBatchLogProcessor {
     log_tx: mpsc::Sender<LogItem>,
     cmd_tx: mpsc::Sender<Cmd>,
     is_shutdown: AtomicBool,
 }
 
-#[cfg(feature = "otel_logs")]
 impl std::fmt::Debug for TokioBatchLogProcessor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TokioBatchLogProcessor").finish()
     }
 }
 
-#[cfg(feature = "otel_logs")]
 impl TokioBatchLogProcessor {
     /// Create a new processor.
     ///
@@ -89,7 +79,6 @@ impl TokioBatchLogProcessor {
 }
 
 /// Export `batch` via the exporter; always clears it afterwards.
-#[cfg(feature = "otel_logs")]
 async fn export_batch<E: LogExporter>(exporter: &E, batch: &mut Vec<LogItem>) -> OTelSdkResult {
     if batch.is_empty() {
         return Ok(());
@@ -102,7 +91,6 @@ async fn export_batch<E: LogExporter>(exporter: &E, batch: &mut Vec<LogItem>) ->
 }
 
 /// Background tokio task: receives log items and commands, batches and exports.
-#[cfg(feature = "otel_logs")]
 async fn run<E: LogExporter>(
     mut exporter: E,
     mut log_rx: mpsc::Receiver<LogItem>,
@@ -154,7 +142,6 @@ async fn run<E: LogExporter>(
 }
 
 /// Wait for a oneshot response, working from both async (block_in_place) and sync contexts.
-#[cfg(feature = "otel_logs")]
 fn wait_for(rx: oneshot::Receiver<OTelSdkResult>) -> OTelSdkResult {
     let fallback = Err(OTelSdkError::InternalFailure(
         "TokioBatchLogProcessor background task ended".into(),
@@ -169,7 +156,6 @@ fn wait_for(rx: oneshot::Receiver<OTelSdkResult>) -> OTelSdkResult {
     }
 }
 
-#[cfg(feature = "otel_logs")]
 impl LogProcessor for TokioBatchLogProcessor {
     fn emit(&self, record: &mut SdkLogRecord, instrumentation: &InstrumentationScope) {
         if self.is_shutdown.load(Ordering::Relaxed) {

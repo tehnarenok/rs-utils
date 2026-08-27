@@ -59,16 +59,22 @@ impl InitBuilder {
 
         let logs_exporter = logs_exporter.build()?;
 
+        #[cfg(feature = "otel_logs_custom_processor")]
         let logs_processor = crate::tokio_log_processor::TokioBatchLogProcessor::new(
             logs_exporter,
             512,
             std::time::Duration::from_millis(1_000),
         );
 
-        let logs_provider = opentelemetry_sdk::logs::SdkLoggerProvider::builder()
-            .with_resource(resource)
-            .with_log_processor(logs_processor)
-            .build();
+        let logs_provider =
+            opentelemetry_sdk::logs::SdkLoggerProvider::builder().with_resource(resource);
+
+        #[cfg(feature = "otel_logs_custom_processor")]
+        let logs_provider = logs_provider.with_log_processor(logs_processor);
+        #[cfg(not(feature = "otel_logs_custom_processor"))]
+        let logs_provider = logs_provider.with_batch_exporter(logs_exporter);
+
+        let logs_provider = logs_provider.build();
 
         let layer =
             opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(&logs_provider)
