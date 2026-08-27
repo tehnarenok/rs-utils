@@ -6,7 +6,6 @@ pub enum InitBuilderPresets {
 
 #[cfg(feature = "otel_traces")]
 const DEFAULT_TRACES_DIRECTIVES: &str = "\
-    info,\
     backend=trace,\
     tonic_tracing_opentelemetry=trace,\
     tracing_opentelemetry_instrumentation_sdk=trace,\
@@ -15,29 +14,30 @@ const DEFAULT_TRACES_DIRECTIVES: &str = "\
     h2=off,\
     hyper=off,\
     hyper_util=off,\
-    tower=off\
+    tower=off,\
+    info\
 ";
 
 #[cfg(feature = "otel_logs")]
 const DEFAULT_OTEL_LOGS_DIRECTIVES: &str = "\
-    info,\
     opentelemetry=off,\
     opentelemetry_sdk=off,\
     opentelemetry_otlp=off,\
     tonic=off,\
     h2=off,\
     hyper=off,\
-    reqwest=off\
+    reqwest=off,\
+    info\
 ";
 
 #[cfg(not(feature = "otel_logs"))]
 const STDOUT_DEFAULTS: &str = "\
-    info,\
+    info\
 ";
 
 #[cfg(feature = "otel_logs")]
 const STDOUT_DEFAULTS: &str = "\
-    error,\
+    error\
 ";
 
 impl InitBuilderPresets {

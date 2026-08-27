@@ -1,7 +1,8 @@
 #[cfg(any(feature = "otel_traces", feature = "otel_logs"))]
 use opentelemetry::{global, trace::TracerProvider as _};
 use tracing_subscriber::{
-    EnvFilter, Layer, fmt::format::JsonFields, layer::SubscriberExt, util::SubscriberInitExt,
+    EnvFilter, Layer, filter::LevelFilter, fmt::format::JsonFields, layer::SubscriberExt,
+    util::SubscriberInitExt,
 };
 
 use crate::JsonFormatter;
@@ -171,6 +172,35 @@ impl InitBuilder {
             )
             .build();
 
+        // Extract max_level_hint from each PLF (per-layer filter) BEFORE the filters are moved
+        // into their respective layers. We'll use the combined value as a global pre-filter
+        // (outermost layer) to give tracing-core a concrete max_level_hint.
+        //
+        // Without this, when only otel_logs is active the subscriber stack is:
+        //   Layered<Identity, Layered<Filtered<OtelBridge, EnvFilter("info,")>, Registry>>
+        // tracing-subscriber's pick_level_hint() has a branch:
+        //   `inner_has_layer_filter && outer_hint.is_none()` → returns None
+        // which fires here because Identity gives outer_hint=None. The resulting None tells
+        // tracing-core to dispatch ALL events (including TRACE) to the subscriber. TRACE
+        // callsites then land in pick_interest()'s `inner.is_never() && inner_has_layer_filter`
+        // branch → Interest::sometimes(), causing enabled() to be called on every TRACE event
+        // and setting PLF FilterState bits that can silently suppress subsequent INFO events.
+        #[cfg(feature = "otel_traces")]
+        let otel_traces_max_level = self.otel_traces_env_filter.max_level_hint();
+        #[cfg(feature = "otel_logs")]
+        let otel_logs_max_level = self.otel_logs_env_filter.max_level_hint();
+
+        // Combined global max level = max of all active PLF filters.
+        let mut global_max_level: Option<LevelFilter> = None;
+        #[cfg(feature = "otel_logs")]
+        {
+            global_max_level = std::cmp::max(global_max_level, otel_logs_max_level);
+        }
+        #[cfg(feature = "otel_traces")]
+        {
+            global_max_level = std::cmp::max(global_max_level, otel_traces_max_level);
+        }
+
         #[cfg(feature = "otel_traces")]
         let (tracer_provider, otel_tracer_layer) = Self::otel_traces_layer(
             otel_resource.clone(),
@@ -194,6 +224,12 @@ impl InitBuilder {
                 self.json_logs_formater,
                 self.logs_env_filter,
             ))
+            // Outermost non-PLF layer: fixes max_level_hint when Identity sits between the
+            // outermost PLF and the registry (e.g. otel_logs only, no otel_traces).
+            // Option<LevelFilter> as a Layer provides max_level_hint without being a PLF,
+            // so tracing-core caches TRACE/DEBUG callsites as Interest::never() globally.
+            // None is a no-op, so this is safe regardless of which features are active.
+            .with(global_max_level)
             .init();
 
         Ok(|| {
