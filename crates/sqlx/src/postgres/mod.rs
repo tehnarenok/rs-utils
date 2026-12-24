@@ -73,34 +73,67 @@
 //! | How the nested guard ended | What happens |
 //! |---|---|
 //! | `commit()` | `RELEASE SAVEPOINT`, changes stay in the outer transaction |
-//! | `rollback()` | `ROLLBACK TO SAVEPOINT`, the outer transaction **lives on** |
-//! | dropped without commit (`?`, panic, cancellation) | the whole transaction is marked rollback-only |
+//! | `rollback()` — what [`transactional!`](crate::transactional) does on `Err` | `ROLLBACK TO SAVEPOINT`, the outer transaction **lives on** |
+//! | dropped without either (panic, cancellation, a hand-rolled guard and `?`) | the whole transaction is marked rollback-only |
 //!
-//! The last row is not an oversight but a forced choice: `Drop` cannot
-//! `await`, so sending `ROLLBACK TO SAVEPOINT` is physically impossible. The
-//! only correct alternative is to refuse to commit data that the inner layer
-//! believed had been rolled back. The root `commit()` then rolls everything
-//! back and returns [`Error::RollbackOnly`].
-//!
-//! When a partial rollback is what you want, call `rollback()` explicitly:
+//! So an error inside a nested `transactional!` that the caller handles does
+//! **not** take the outer transaction down with it:
 //!
 //! ```ignore
 //! transactional!({
 //!     create_order().await?;
 //!
-//!     let tx = start_tx().await?;
-//!     match try_apply_bonus().await {
-//!         Ok(_) => tx.commit().await?,
-//!         Err(_) => tx.rollback().await?,  // the order survives
-//!     }
+//!     // the bonus is optional: its failure is rolled back to the savepoint
+//!     // and the order survives
+//!     let _ = transactional!({
+//!         apply_bonus().await?;
+//!         Ok::<_, AppError>(())
+//!     });
 //!
+//!     ship_order().await?;
 //!     Ok(())
 //! })
 //! ```
 //!
-//! Nesting is assumed to be lexical (LIFO). Two nested guards finished in an
-//! arbitrary order via `join!` would produce a wrong `RELEASE SAVEPOINT`
-//! sequence.
+//! `ROLLBACK TO SAVEPOINT` also clears an aborted transaction state, which is
+//! what makes the outer transaction usable again after the nested failure.
+//!
+//! The last row of the table is a forced choice, not an oversight: `Drop`
+//! cannot `await`, so sending `ROLLBACK TO SAVEPOINT` is physically
+//! impossible there. The only correct alternative is to refuse to commit data
+//! that the inner layer believed had been rolled back, so the root `commit()`
+//! rolls everything back and returns [`Error::RollbackOnly`].
+//!
+//! Nesting must be lexical (LIFO), because savepoint names are derived from
+//! the nesting depth. Guards finished out of order are detected and reported
+//! as [`Error::NestingOutOfOrder`] rather than releasing the wrong savepoint.
+//!
+//! # Swallowed errors and `COMMIT`
+//!
+//! Postgres answers `COMMIT` on an aborted transaction with a plain
+//! `ROLLBACK` command tag and no error, so a naive commit reports success
+//! while saving nothing. That happens whenever a statement failed and its
+//! error was discarded:
+//!
+//! ```ignore
+//! let tx = start_tx().await?;
+//! insert_user().await?;
+//! let _ = insert_audit().await;   // fails, error swallowed
+//! tx.commit().await?;             // would silently save nothing
+//! ```
+//!
+//! [`TxGuard::commit`] probes the connection before committing and returns
+//! [`Error::TxAborted`] in that case, so the failure is loud. The probe costs
+//! one round trip per root commit, which is noise next to `COMMIT`'s own
+//! fsync.
+//!
+//! # Cancellation
+//!
+//! A cancelled `commit()` (a `timeout`, a losing `select!` branch) drops the
+//! guard mid-flight. The guard releases its slot from `Drop` in exactly the
+//! same way it would on the normal path, so the scope is left clean: the
+//! transaction is rolled back and the next [`start_tx`] in that task starts
+//! fresh instead of writing into a dead transaction.
 //!
 //! # `tokio::spawn` loses the context
 //!
@@ -215,6 +248,11 @@ pub const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 /// A nested call issues a `SAVEPOINT`; only the outermost one commits.
 /// This is what [`transactional!`](crate::transactional) is built on.
 ///
+/// The rollback is explicit rather than a drop, which matters for nested
+/// blocks: `rollback()` sends `ROLLBACK TO SAVEPOINT`, so an error caught
+/// further out leaves the outer transaction alive and committable. Dropping
+/// the guard instead would poison the whole transaction.
+///
 /// ```ignore
 /// let user = with_transaction(async {
 ///     let id = create_user("bob").await?;
@@ -236,8 +274,11 @@ where
             Ok(v)
         }
         Err(e) => {
-            // Drop sets rollback_only and rolls the root back.
-            drop(guard);
+            // If the rollback itself fails it poisons the transaction, so the
+            // root can never commit half-rolled-back work. The caller's own
+            // error is the more useful one of the two, so it is the one
+            // returned.
+            let _ = guard.rollback().await;
             Err(e)
         }
     }

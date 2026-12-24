@@ -65,6 +65,29 @@ impl TxState {
         Ok(())
     }
 
+    /// Checks that the transaction can still be committed.
+    ///
+    /// Postgres answers `COMMIT` on an aborted transaction with a plain
+    /// `ROLLBACK` command tag and *no error*, so `Transaction::commit` reports
+    /// success while everything is silently discarded. That happens whenever a
+    /// statement failed and its error was swallowed (`let _ = ins(1).await`).
+    ///
+    /// The connection's real status is not exposed by sqlx (`in_transaction`
+    /// is `pub(crate)`), so the cheapest way to see it is a trivial statement:
+    /// in an aborted transaction it fails with `25P02`.
+    ///
+    /// Costs one round trip, which is noise next to `COMMIT`'s own fsync.
+    pub(super) async fn probe(&self) -> StdResult<(), Error> {
+        let mut guard = self.lock().await?;
+        let tx = guard.as_mut().expect("checked in lock()");
+
+        match sqlx::raw_sql("SELECT 1").execute(&mut **tx).await {
+            Ok(_) => Ok(()),
+            Err(e) if is_in_failed_transaction(&e) => Err(Error::TxAborted),
+            Err(e) => Err(Error::Sqlx(e)),
+        }
+    }
+
     /// For `Drop`, where `await` is unavailable, so only `try_lock` is possible.
     ///
     /// If the lock is held (a live stream), the transaction still gets dropped
@@ -75,6 +98,15 @@ impl TxState {
             *guard = None;
         }
     }
+}
+
+/// `25P02 in_failed_sql_transaction`: a statement was rejected because an
+/// earlier one in this transaction failed.
+fn is_in_failed_transaction(e: &sqlx::Error) -> bool {
+    matches!(
+        e,
+        sqlx::Error::Database(db) if db.code().as_deref() == Some("25P02")
+    )
 }
 
 /// Savepoint names are built from a `usize` only, so interpolation is safe:

@@ -30,8 +30,9 @@ Full documentation lives in the rustdoc of the `postgres` module
    and return `Error::ScopeLost`.
 
 2. **Dropping a nested guard poisons the whole transaction.** `Drop` cannot
-   `await`, so `ROLLBACK TO SAVEPOINT` is impossible to send. Call
-   `rollback()` explicitly when you want a partial rollback.
+   `await`, so `ROLLBACK TO SAVEPOINT` is impossible to send. `transactional!`
+   and `with_transaction` roll back explicitly on error, so this only bites a
+   hand-rolled guard abandoned via `?`, a panic, or cancellation.
 
 3. **No concurrency inside a transaction.** One connection, so queries are
    serialized on the mutex.
@@ -45,7 +46,17 @@ Full documentation lives in the rustdoc of the `postgres` module
 6. **`BypassTx` is a separate connection.** It cannot see uncommitted data and
    can block on row locks held by your own transaction.
 
-Items 1 and 2 are the ones that actually lose data.
+Item 1 is the one that actually loses data.
+
+Two failure modes that are *handled*, and worth knowing about:
+
+- A swallowed statement error aborts the transaction, and Postgres answers
+  `COMMIT` on an aborted transaction with a silent `ROLLBACK`. `commit()`
+  probes the connection first and returns `Error::TxAborted` instead of a
+  success that saved nothing. Costs one round trip per root commit.
+- A cancelled `commit()` releases the guard's slot from `Drop` exactly as the
+  normal path would, so the scope is left clean rather than pointing at a dead
+  transaction.
 
 ## Tests
 
@@ -56,15 +67,18 @@ cargo test
 ```
 
 End-to-end tests (`tests/e2e.rs`) need a live Postgres and are gated behind
-the `e2e` feature, so the command above does not even build them:
+the `e2e` feature, so the command above does not even build them. The suite
+creates its own schema, so an empty database is all it needs:
 
 ```sh
 createdb sqlx_utils_test
-psql -d sqlx_utils_test -c 'create table t(id int primary key, note text)'
 
 DATABASE_URL=postgres://localhost/sqlx_utils_test \
-  cargo test --features e2e --test e2e -- --test-threads=1
+  cargo test -p sqlx-utils --features e2e --test e2e -- --test-threads=1
 ```
+
+In CI the database comes from a GitHub Actions service container; see the
+`e2e` job in `.github/workflows/rust.checks.yml`.
 
 `--test-threads=1` matters: the e2e tests share one table and truncate it.
 One of them waits out `LOCK_TIMEOUT`, so it is `#[ignore]`d; add `--ignored`

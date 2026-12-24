@@ -28,6 +28,15 @@ pub enum Error {
     /// A nested block was dropped without committing, so committing the whole
     /// transaction is forbidden.
     RollbackOnly,
+    /// The transaction is in a failed state: a statement errored and the error
+    /// was swallowed instead of propagated. Postgres answers `COMMIT` on such a
+    /// transaction with a plain `ROLLBACK` and no error, so this is reported
+    /// instead of a success that saved nothing.
+    TxAborted,
+    /// Nested guards were finished out of order. Savepoint names are derived
+    /// from the nesting depth, so releasing them out of order would target the
+    /// wrong savepoint; the transaction is poisoned instead.
+    NestingOutOfOrder,
     /// The transaction connection stayed busy longer than `LOCK_TIMEOUT`.
     /// Usually a query issued inside a still-open `fetch_many` stream.
     LockTimeout,
@@ -49,6 +58,15 @@ impl fmt::Display for Error {
             Self::GlobalAlreadySet => write!(f, "the global pool is already initialized"),
             Self::TxFinished => write!(f, "the transaction is already finished"),
             Self::RollbackOnly => write!(f, "the transaction is marked rollback-only"),
+            Self::TxAborted => write!(
+                f,
+                "the transaction is aborted and cannot be committed: \
+                 an earlier statement failed and its error was swallowed"
+            ),
+            Self::NestingOutOfOrder => write!(
+                f,
+                "nested transaction guards were finished out of order (LIFO expected)"
+            ),
             Self::LockTimeout => write!(
                 f,
                 "timed out waiting for the transaction connection: \

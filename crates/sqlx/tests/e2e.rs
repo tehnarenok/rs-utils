@@ -2,9 +2,10 @@
 //!
 //! Gated behind the `e2e` feature, so plain `cargo test` never builds them.
 //!
+//! The only thing needed is an empty database; the schema is created here.
+//!
 //! ```sh
 //! createdb sqlx_utils_test
-//! psql -d sqlx_utils_test -c 'create table t(id int primary key, note text)'
 //! DATABASE_URL=postgres://localhost/sqlx_utils_test \
 //!   cargo test --features e2e --test e2e -- --test-threads=1
 //! ```
@@ -18,7 +19,17 @@ use sqlx_utils::postgres::{self, BypassTx, Db};
 async fn pool() -> PgPool {
     let url = std::env::var("DATABASE_URL")
         .expect("DATABASE_URL must be set; see the module docs for setup");
-    PgPool::connect(&url).await.unwrap()
+
+    let pool = PgPool::connect(&url).await.unwrap();
+
+    // Owning the schema here keeps CI to "give me an empty database" and makes
+    // a local run a single command.
+    sqlx::raw_sql("create table if not exists t (id int primary key, note text)")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    pool
 }
 
 async fn reset(p: &PgPool) {
@@ -316,6 +327,130 @@ async fn query_inside_stream_times_out() {
 
         drop(rows);
         drop(tx);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Regressions
+// ---------------------------------------------------------------------------
+
+/// Postgres turns COMMIT on an aborted transaction into a silent ROLLBACK,
+/// so a swallowed statement error must not produce `Ok` from `commit()`.
+#[tokio::test]
+async fn swallowed_error_fails_commit() {
+    let p = pool().await;
+    reset(&p).await;
+
+    postgres::scoped_with_pool(p.clone(), async {
+        let tx = postgres::start_tx().await.unwrap();
+
+        ins(1).await.unwrap();
+        let _ = ins(1).await; // duplicate key, error discarded
+
+        let err = tx.commit().await.unwrap_err();
+        assert!(matches!(err, Error::TxAborted), "{err:?}");
+    })
+    .await;
+
+    assert_eq!(count(&p).await, 0, "nothing was saved, and we were told");
+}
+
+/// An error inside a nested `transactional!` that the caller handles must not
+/// take the outer transaction down: the nested block rolls back to its
+/// savepoint, which also clears the aborted state.
+#[tokio::test]
+async fn nested_error_handled_outside_keeps_root() {
+    let p = pool().await;
+    reset(&p).await;
+
+    let res: Result<(), sqlx::Error> = postgres::scoped_with_pool(p.clone(), async {
+        sqlx_utils::transactional!({
+            ins(1).await?;
+
+            let inner: Result<(), sqlx::Error> = sqlx_utils::transactional!({
+                ins(1).await?; // duplicate key
+                Ok::<(), sqlx::Error>(())
+            });
+            assert!(inner.is_err(), "the nested block must fail");
+
+            // the outer transaction is still usable
+            ins(2).await?;
+            Ok::<(), sqlx::Error>(())
+        })
+    })
+    .await;
+
+    res.expect("root must commit");
+
+    let ids: Vec<i32> = sqlx::query_scalar("select id from t order by id")
+        .fetch_all(&p)
+        .await
+        .unwrap();
+    assert_eq!(ids, vec![1, 2]);
+}
+
+/// A cancelled commit must leave the scope clean: the slot released, the
+/// transaction rolled back, and the next start_tx working normally.
+#[tokio::test]
+async fn cancelled_commit_clears_scope() {
+    let p = pool().await;
+    reset(&p).await;
+
+    postgres::scoped_with_pool(p.clone(), async {
+        let tx = postgres::start_tx().await.unwrap();
+        ins(1).await.unwrap();
+
+        // Cancel the commit while it is in flight: poll once, so the body
+        // really starts and blocks on a round trip, then drop it. A `timeout`
+        // would be racy — the commit can finish inside the first poll.
+        let mut fut = Box::pin(tx.commit());
+        assert!(
+            futures_util::poll!(&mut fut).is_pending(),
+            "expected the commit to block on a round trip"
+        );
+        drop(fut);
+
+        // the scope must be usable again, not stuck on the dead transaction
+        let tx2 = postgres::start_tx().await.unwrap();
+        ins(2).await.unwrap();
+        tx2.commit().await.unwrap();
+    })
+    .await;
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let ids: Vec<i32> = sqlx::query_scalar("select id from t order by id")
+        .fetch_all(&p)
+        .await
+        .unwrap();
+    assert_eq!(ids, vec![2], "the cancelled transaction was rolled back");
+
+    // and the live-transaction counter was released: a query with no scope at
+    // all must reach the global pool instead of reporting ScopeLost
+    let _ = postgres::init_global(p.clone());
+    ins(3).await.expect("no stale live-transaction counter");
+}
+
+/// Guards finished out of order must be refused, not silently release the
+/// wrong savepoint.
+#[tokio::test]
+async fn out_of_order_nesting_is_refused() {
+    let p = pool().await;
+    reset(&p).await;
+
+    postgres::scoped_with_pool(p.clone(), async {
+        let root = postgres::start_tx().await.unwrap();
+
+        let first = postgres::start_tx().await.unwrap();
+        let second = postgres::start_tx().await.unwrap();
+
+        // finishing the outer nested guard first is out of order
+        let err = first.commit().await.unwrap_err();
+        assert!(matches!(err, Error::NestingOutOfOrder), "{err:?}");
+
+        drop(second);
+        drop(root);
     })
     .await;
 }
