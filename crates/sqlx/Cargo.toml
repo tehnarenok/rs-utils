@@ -1,0 +1,41 @@
+[package]
+name = "sqlx-utils"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# runtime/tls is the application's choice, not a utility's — only postgres here
+sqlx = { version = "0.9.0" }
+tokio = { version = "1.53.1", features = ["sync", "time", "rt"] }
+async-stream = "0.3.6"
+futures-core = "0.3.31"
+futures-util = "0.3.31"
+
+[dev-dependencies]
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread"] }
+futures-util = "0.3.31"
+sqlx = { version = "0.9.0", features = ["runtime-tokio"] }
+
+# Plain `cargo test` builds and runs tests/unit.rs only — no database needed.
+# tests/e2e.rs needs a live Postgres, so it is gated behind the `e2e` feature
+# and is not even compiled without it:
+#   DATABASE_URL=postgres://... cargo test --features e2e --test e2e -- --test-threads=1
+[[test]]
+name = "e2e"
+required-features = ["e2e"]
+
+[features]
+default = ["postgres", "offline"]
+
+postgres = ["sqlx/postgres"]
+
+# In sqlx 0.9 `Executor::describe` only exists when sqlx-core/offline is on,
+# which sqlx/macros pulls in (and macros is part of sqlx's own default set).
+# This feature must match the real state of sqlx: on => the impl is present,
+# off => the impl is removed. Turn it off only together with
+# sqlx = { default-features = false }.
+offline = ["sqlx/macros"]
+
+# Enables the live-database test target. No library code depends on it,
+# so `--all-features` is the one thing that still pulls e2e in.
+e2e = []
